@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ebelik Terminolojisi Oyunu (Süreli v6)</title>
+<style>
+body{margin:0;font-family:'Segoe UI',sans-serif;background:linear-gradient(135deg,#e8f1ff,#ffffff);
+min-height:100vh;display:flex;align-items:center;justify-content:center}
+.container{width:min(720px,95%);background:#fff;border-radius:20px;box-shadow:0 10px 25px rgba(0,0,0,0.15);
+padding:25px;text-align:center}
+h1{color:#0055aa;margin-top:0}
+.grid{display:flex;flex-wrap:wrap;justify-content:center;gap:12px;margin:20px 0}
+.letter{width:60px;height:60px;background:#f2f6ff;border:2px solid #bcd0ff;border-radius:12px;display:flex;align-items:center;
+justify-content:center;font-size:30px;font-weight:800;color:#003366;cursor:pointer;transition:transform .2s ease,background .2s ease;
+user-select:none}
+.letter:hover{transform:translateY(-4px);background:#e6eeff}
+.letter.used{opacity:0.3;pointer-events:none}
+.word{min-height:60px;display:flex;align-items:center;justify-content:center;font-size:32px;font-weight:900;letter-spacing:6px;
+color:#003366;border:2px dashed #d0dfff;border-radius:12px;background:#f9fbff}
+.buttons{margin-top:20px;display:flex;flex-wrap:wrap;justify-content:center;gap:10px}
+button{background:#0055aa;color:#fff;border:none;padding:12px 18px;border-radius:10px;cursor:pointer;font-weight:700;font-size:16px;
+transition:transform .2s ease,background .2s ease}
+button:hover{transform:translateY(-2px);background:#00418a}
+button.secondary{background:#e8f1ff;color:#003366}
+.info{display:flex;justify-content:space-between;margin-top:10px;color:#00407c;font-weight:600}
+.dialog{position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.5);display:none;align-items:center;justify-content:center;z-index:10}
+.dialog.active{display:flex}
+.dialog-box{background:#fff;padding:20px;border-radius:12px;width:90%;max-width:500px;text-align:center;max-height:90vh;overflow:auto}
+.meaning-list{text-align:left;font-size:16px;color:#00284d}
+.small{font-size:12px;color:#335}
+</style>
+</head>
+<body>
+<div class="container" id="gameContainer" aria-live="polite">
+  <h1>🧠 Ebelik Terminolojisi Oyunu</h1>
+  <div class="info"><div>Oyuncu: <span id="playerName">—</span></div><div>Süre: <span id="time">60</span>s</div><div>Puan: <span id="score">0</span></div></div>
+  <div id="letters" class="grid"></div>
+  <div id="currentWord" class="word" aria-label="Oluşturulan kelime"></div>
+  <div class="buttons">
+    <button id="undo" class="secondary">Geri Al</button>
+    <button id="clear" class="secondary">Temizle</button>
+    <button id="check">Onayla</button>
+  </div>
+  <div class="small">İpucu: Klavyeden <b>Backspace</b> ile geri al, <b>Enter</b> ile onayla.</div>
+</div>
+
+<div id="startDialog" class="dialog active" role="dialog" aria-modal="true">
+  <div class="dialog-box">
+    <h2>Oyuna Başla</h2>
+    <p>Adınızı girin:</p>
+    <input id="nick" type="text" maxlength="20" placeholder="Adınız" style="padding:10px;border:1px solid #ccc;border-radius:8px;width:80%;font-size:16px"><br><br>
+    <button id="startBtn">Başla</button>
+    <div class="small">Başlamazsa, lütfen sayfayı yenileyin.</div>
+  </div>
+</div>
+
+<div id="leaderDialog" class="dialog" role="dialog" aria-modal="true">
+  <div class="dialog-box">
+    <h3>🏆 Oyun Bitti - Sonuç</h3>
+    <p id="finalScore"></p>
+    <h4>Liderlik Tablosu</h4>
+    <ol id="leaderList"></ol>
+    <h4>📘 Öğrenme Ekranı</h4>
+    <div class="meaning-list" id="meanings"></div>
+    <button id="closeLeader" class="secondary">Kapat</button>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  const terms=[
+    {w:"GRAVID",m:"Gebe"},
+    {w:"PARTUS",m:"Doğum"},
+    {w:"FETUS",m:"Bebek"},
+    {w:"PLACENTA",m:"Eş"},
+    {w:"UMBILIKUS",m:"Göbek kordonu"},
+    {w:"LAKTASYON",m:"Süt üretimi"},
+    {w:"MENSTRUASYON",m:"Adet"},
+    {w:"OVULASYON",m:"Yumurtlama"},
+    {w:"INFANT",m:"Yeni doğan"},
+    {w:"PELVIS",m:"Leğen kemiği"}
+  ];
+  let player="",score=0,timeLeft=60,timer=null,currentWord="",target="",index=0, stack=[];
+
+  const letterDiv=document.getElementById("letters");
+  const current=document.getElementById("currentWord");
+  const timeDisp=document.getElementById("time");
+  const scr=document.getElementById("score");
+  const leaderDialog=document.getElementById("leaderDialog");
+  const startDialog=document.getElementById("startDialog");
+  const playerSpan=document.getElementById("playerName");
+
+  function shuffle(a){for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
+
+  function bindSafe(id, fn){const el=document.getElementById(id); if(el){el.addEventListener("click", fn);}}
+
+  function newWord(){
+    currentWord=""; stack=[];
+    if(index>=terms.length){endGame();return;}
+    target=terms[index].w;
+    const mix=shuffle(target.split(""));
+    letterDiv.innerHTML="";
+    mix.forEach((ch, idx)=>{
+      const b=document.createElement("div");
+      b.className="letter";
+      b.textContent=ch;
+      b.addEventListener("click", function(){
+        if(this.classList.contains("used")) return;
+        this.classList.add("used");
+        stack.push(this);
+        currentWord += ch;
+        current.textContent = currentWord;
+      });
+      letterDiv.appendChild(b);
+    });
+    current.textContent="";
+  }
+
+  function undoOne(){
+    const last = stack.pop();
+    if(!last) return;
+    last.classList.remove("used");
+    currentWord = currentWord.slice(0, -1);
+    current.textContent = currentWord;
+  }
+
+  function clearAll(){
+    stack.forEach(b=>b.classList.remove("used"));
+    stack=[]; currentWord=""; current.textContent="";
+  }
+
+  function checkWord(){
+    if(currentWord===target){
+      score+=10; scr.textContent=score;
+      flash(true); index++; setTimeout(newWord, 350);
+    }else{
+      flash(false);
+    }
+  }
+
+  function flash(ok){
+    current.style.background = ok ? "#d1ffd6" : "#ffd6d6";
+    setTimeout(()=> current.style.background = "#f9fbff", 280);
+  }
+
+  function startGame(){
+    score=0; timeLeft=60; index=0;
+    scr.textContent=score; timeDisp.textContent=timeLeft;
+    if(timer) clearInterval(timer);
+    newWord();
+    timer=setInterval(()=>{
+      timeLeft--; timeDisp.textContent=timeLeft;
+      if(timeLeft<=0){ clearInterval(timer); endGame(); }
+    },1000);
+  }
+
+  function endGame(){
+    if(timer) clearInterval(timer);
+    const data = JSON.parse(localStorage.getItem("ebelikLeaderboard")||"[]");
+    data.push({name:player,score:score});
+    data.sort((a,b)=> b.score-a.score);
+    localStorage.setItem("ebelikLeaderboard", JSON.stringify(data.slice(0,10)));
+    document.getElementById("finalScore").textContent = player+" — "+score+" puan";
+    const list = document.getElementById("leaderList");
+    list.innerHTML = "";
+    data.forEach((r,i)=>{
+      const li=document.createElement("li");
+      li.textContent = (i+1)+". "+r.name+" — "+r.score;
+      list.appendChild(li);
+    });
+    document.getElementById("meanings").innerHTML = terms.map(t=>"<b>"+t.w+"</b> – "+t.m).join("<br>");
+    leaderDialog.classList.add("active");
+  }
+
+  bindSafe("undo", undoOne);
+  bindSafe("clear", clearAll);
+  bindSafe("check", checkWord);
+  bindSafe("closeLeader", ()=> leaderDialog.classList.remove("active"));
+  bindSafe("startBtn", ()=>{
+    const nick = (document.getElementById("nick").value || "").trim();
+    player = nick || "İsimsiz";
+    playerSpan.textContent = player;
+    startDialog.classList.remove("active");
+    startGame();
+  });
+
+  // Keyboard shortcuts
+  window.addEventListener("keydown", (e)=>{
+    if(document.getElementById("startDialog").classList.contains("active")) return;
+    if(e.key==="Backspace"){ e.preventDefault(); undoOne(); }
+    if(e.key==="Enter"){ e.preventDefault(); checkWord(); }
+  });
+
+})(); // IIFE
+</script>
+</body>
+</html>
